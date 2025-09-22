@@ -1,425 +1,646 @@
 import React, { useState } from 'react';
-import { 
-  View, 
-  Text, 
-  StyleSheet, 
-  TouchableOpacity, 
-  NativeModules, 
+import {
+  SafeAreaView,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  View,
+  TouchableOpacity,
   Alert,
   ActivityIndicator,
-  ScrollView
+  Image,
+  FlatList,
 } from 'react-native';
-import { launchCamera, launchImageLibrary } from 'react-native-image-picker';
+import { launchCamera, launchImageLibrary, MediaType } from 'react-native-image-picker';
+import { NativeModules, Platform } from 'react-native';
 
-const { QRCodeModule } = NativeModules;
+const { QRKitModule } = NativeModules;
 
 const App = () => {
-  const [isLoading, setIsLoading] = useState(false);
-  const [qrResult, setQrResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState(null);
+  const [imageUri, setImageUri] = useState(null);
+  const [currentImagePath, setCurrentImagePath] = useState(null); // Track actual file path
+  const [currentBase64, setCurrentBase64] = useState(null); // Track base64 for testing
 
-  // Image picker options
-  const imagePickerOptions = {
-    mediaType: 'photo',
-    includeBase64: false,
-    maxHeight: 2000,
-    maxWidth: 2000,
-    quality: 1,
+  const testData = {
+    base64: null, // Will be set when image is selected
+    qrData: 'Hello, this is a test QR code data! https://example.com',
+    size: 256,
   };
 
-  // Handle image selection from gallery
-  const selectImageFromGallery = () => {
-    launchImageLibrary(imagePickerOptions, (response) => {
+  const showAlert = (title, message) => {
+    Alert.alert(title, message);
+  };
+
+  const handleImagePicker = (callback) => {
+    const options = {
+    
+      maxHeight: 1024,
+      maxWidth: 1024,
+      quality: 1,
+      includeBase64: true, // Important: Include base64 data
+    };
+
+    launchImageLibrary(options, (response) => {
       if (response.didCancel) {
         console.log('User cancelled image picker');
-      } else if (response.error) {
-        console.log('ImagePicker Error: ', response.error);
-        Alert.alert('Error', 'Failed to select image');
+      } else if (response.errorCode) {
+        console.log('ImagePicker Error: ', response.errorMessage);
+        showAlert('Error', response.errorMessage);
       } else if (response.assets && response.assets[0]) {
-        const imagePath = response.assets[0].uri;
-        decodeQRFromImage(imagePath);
+        const { uri, base64, fileName } = response.assets[0];
+        console.log('Image picked:', { uri, hasBase64: !!base64, fileName });
+        
+        setImageUri(uri);
+        setCurrentImagePath(uri); // Store the file path
+        setCurrentBase64(base64); // Store base64 for testing
+        
+        // Update test data
+        testData.base64 = base64;
+        
+        callback(uri, base64);
       }
     });
   };
 
-  // Handle image capture from camera
-  const captureImageFromCamera = () => {
-    launchCamera(imagePickerOptions, (response) => {
+  const handleCameraLaunch = (callback) => {
+    const options = {
+    
+      maxHeight: 1024,
+      maxWidth: 1024,
+      quality: 1,
+      includeBase64: true, // Important: Include base64 data
+    };
+
+    launchCamera(options, (response) => {
       if (response.didCancel) {
         console.log('User cancelled camera');
-      } else if (response.error) {
-        console.log('Camera Error: ', response.error);
-        Alert.alert('Error', 'Failed to capture image');
+      } else if (response.errorCode) {
+        console.log('Camera Error: ', response.errorMessage);
+        showAlert('Error', response.errorMessage);
       } else if (response.assets && response.assets[0]) {
-        const imagePath = response.assets[0].uri;
-        decodeQRFromImage(imagePath);
-      }
-    });
-  };
-
-  // Decode QR code from image using native module
-  const decodeQRFromImage = async (imagePath) => {
-    if (!imagePath) {
-      Alert.alert('Error', 'Invalid image path');
-      return;
-    }
-
-    console.log('Original image path:', imagePath);
-    
-    setIsLoading(true);
-    setQrResult(null);
-
-    try {
-      // Call the native QR code decoder
-      const result = await QRCodeModule.decodeQRCodeFromImage(imagePath);
-      
-      console.log('QR Decode Result:', result);
-      
-      if (result.success) {
-        setQrResult(result);
-        Alert.alert(
-          'QR Code Found!', 
-          `Content: ${typeof result.data === 'string' ? result.data : JSON.stringify(result.data)}`,
-          [{ text: 'OK' }]
-        );
-      } else {
-        // If Vision framework fails, try legacy method
-        console.log('Vision framework failed, trying legacy method...');
-        try {
-          const legacyResult = await QRCodeModule.decodeQRCodeFromImageLegacy(imagePath);
-          console.log('Legacy QR Decode Result:', legacyResult);
-          
-          if (legacyResult.success) {
-            setQrResult(legacyResult);
-            Alert.alert(
-              'QR Code Found (Legacy)!', 
-              `Content: ${typeof legacyResult.data === 'string' ? legacyResult.data : JSON.stringify(legacyResult.data)}`,
-              [{ text: 'OK' }]
-            );
-          } else {
-            Alert.alert('No QR Code Found', `Both methods failed:\n1. ${result.message}\n2. ${legacyResult.message}`);
-            setQrResult({ 
-              success: false, 
-              message: `Vision: ${result.message} | Legacy: ${legacyResult.message}`,
-              bothMethodsTried: true
-            });
-          }
-        } catch (legacyError) {
-          console.error('Legacy method also failed:', legacyError);
-          Alert.alert('No QR Code Found', result.message);
-          setQrResult({ success: false, message: result.message });
-        }
-      }
-    } catch (error) {
-      console.error('QR Decode Error:', error);
-      Alert.alert('Error', `Failed to decode QR code: ${error.message || error}`);
-      setQrResult({ success: false, error: error.message || 'Unknown error' });
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  // Test comprehensive detection method
-  const testComprehensiveMethod = () => {
-    launchImageLibrary(imagePickerOptions, async (response) => {
-      if (response.didCancel || response.error || !response.assets?.[0]) {
-        return;
-      }
-
-      const imagePath = response.assets[0].uri;
-      setIsLoading(true);
-      setQrResult(null);
-
-      try {
-        console.log('Testing comprehensive method...');
-        const result = await QRCodeModule.decodeQRWithMultipleMethods(imagePath);
-        console.log('Comprehensive result:', result);
+        const { uri, base64, fileName } = response.assets[0];
+        console.log('Photo captured:', { uri, hasBase64: !!base64, fileName });
         
-        if (result.success) {
-          setQrResult(result);
-          Alert.alert(
-            'QR Code Found (Comprehensive)!', 
-            `Method: ${result.allResults?.[0]?.method || 'Unknown'}\nContent: ${typeof result.data === 'string' ? result.data : JSON.stringify(result.data)}`,
-            [{ text: 'OK' }]
-          );
-        } else {
-          Alert.alert('No QR Code Found', `Comprehensive scan failed:\n${result.message}`);
-          setQrResult({ success: false, message: result.message, comprehensive: true });
-        }
-      } catch (error) {
-        console.error('Comprehensive method error:', error);
-        Alert.alert('Error', `Comprehensive scan failed: ${error.message}`);
-        setQrResult({ success: false, error: error.message });
-      } finally {
-        setIsLoading(false);
+        setImageUri(uri);
+        setCurrentImagePath(uri); // Store the file path
+        setCurrentBase64(base64); // Store base64 for testing
+        
+        // Update test data
+        testData.base64 = base64;
+        
+        callback(uri, base64);
       }
     });
   };
 
-  // Get supported barcode formats
-  const getSupportedFormats = async () => {
-    try {
-      const formats = await QRCodeModule.getSupportedFormats();
-      console.log('Supported formats:', formats);
-      Alert.alert('Supported Formats', Object.values(formats).join(', '));
-    } catch (error) {
-      console.error('Error getting formats:', error);
-      Alert.alert('Error', 'Failed to get supported formats');
-    }
-  };
-
-  // Test with legacy method (fallback)
-  const testLegacyMethod = async (imagePath) => {
-    if (!imagePath) {
-      Alert.alert('Error', 'Please select an image first');
+  const testDecodeBase64 = async () => {
+    if (!currentBase64) {
+      showAlert('Error', 'Please select an image first to get base64 data');
       return;
     }
 
-    setIsLoading(true);
-    
+    setLoading(true);
     try {
-      const result = await QRCodeModule.decodeQRCodeFromImageLegacy(imagePath);
-      console.log('Legacy QR Decode Result:', result);
-      Alert.alert('Legacy Method Result', JSON.stringify(result, null, 2));
+      console.log('Testing decodeBase64 with base64 data (length:', currentBase64.length, ')');
+      const result = await QRKitModule.decodeBase64(currentBase64);
+      console.log('decodeBase64 result:', result);
+      setResult({ ...result, method: 'decodeBase64' });
     } catch (error) {
-      console.error('Legacy method error:', error);
-      Alert.alert('Error', `Legacy method failed: ${error.message}`);
+      console.error('decodeBase64 error:', error);
+      setResult({ 
+        success: false, 
+        message: error.message || 'Unknown error', 
+        method: 'decodeBase64' 
+      });
     } finally {
-      setIsLoading(false);
+      setLoading(false);
     }
+  };
+
+  const testDecodeQRFromImage = async (path, base64) => {
+    if (!path) {
+      showAlert('Error', 'No image path provided');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      console.log('Testing decodeQR with path:', path);
+      console.log('Image size:', base64 ? `${(base64.length / 1024).toFixed(1)} KB` : 'N/A');
+      const result = await QRKitModule.decodeQR(path);
+      console.log('decodeQR result:', result);
+      setResult({ ...result, method: 'decodeQR', imagePath: path });
+    } catch (error) {
+      console.error('decodeQR error:', error);
+      setResult({ 
+        success: false, 
+        message: error.message || 'Unknown error', 
+        method: 'decodeQR' 
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const testDecodeMultiple = async (path) => {
+    if (!currentImagePath) {
+      showAlert('Error', 'Please select an image first');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      console.log('Testing decodeMultiple with path:', currentImagePath);
+      console.log('Image size:', currentBase64 ? `${(currentBase64.length / 1024).toFixed(1)} KB` : 'N/A');
+      const result = await QRKitModule.decodeMultiple(currentImagePath); // Use file path, not base64
+      console.log('decodeMultiple result:', result);
+      setResult({ ...result, method: 'decodeMultiple', imagePath: currentImagePath });
+    } catch (error) {
+      console.error('decodeMultiple error:', error);
+      setResult({ 
+        success: false, 
+        message: error.message || 'Unknown error', 
+        method: 'decodeMultiple' 
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const testGenerateQRCode = async () => {
+    if (!testData.qrData) {
+      showAlert('Error', 'No QR data to generate');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      console.log('Testing generateQRCode with data:', testData.qrData);
+      const result = await QRKitModule.generateQRCode(testData.qrData, testData.size);
+      console.log('generateQRCode result:', result);
+      setResult({ ...result, method: 'generateQRCode' });
+      
+      // If successful, display the generated QR code
+      if (result.success && result.base64) {
+        const generatedUri = `data:image/png;base64,${result.base64}`;
+        setImageUri(generatedUri);
+      }
+    } catch (error) {
+      console.error('generateQRCode error:', error);
+      setResult({ 
+        success: false, 
+        message: error.message || 'Unknown error', 
+        method: 'generateQRCode' 
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const renderResult = () => {
+    if (!result) return null;
+
+    return (
+      <View style={styles.resultContainer}>
+        <Text style={styles.resultTitle}>Result - {result.method}</Text>
+        
+        {result.success ? (
+          <View style={styles.successContainer}>
+            <Text style={styles.successText}>✅ Success!</Text>
+            
+            {result.method === 'decodeBase64' && result.data && (
+              <View style={styles.dataContainer}>
+                <Text style={styles.label}>Data:</Text>
+                <Text style={styles.data}>{result.data}</Text>
+              </View>
+            )}
+
+            {result.method === 'decodeQR' && (
+              <View style={styles.dataContainer}>
+                <Text style={styles.label}>Data:</Text>
+                <Text style={styles.data}>{result.data}</Text>
+                
+                {result.format && (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.label}>Format:</Text>
+                    <Text style={styles.detail}>{result.format}</Text>
+                  </View>
+                )}
+
+                {result.points && result.points.length > 0 && (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.label}>Points:</Text>
+                    <Text style={styles.detail}>{result.points.join(', ')}</Text>
+                  </View>
+                )}
+              </View>
+            )}
+
+            {result.method === 'decodeMultiple' && result.results && (
+              <View style={styles.dataContainer}>
+                <Text style={styles.label}>Found {result.results.length} codes:</Text>
+                <FlatList
+                  data={result.results}
+                  keyExtractor={(item, index) => `code-${index}`}
+                  renderItem={({ item, index }) => (
+                    <View style={styles.multipleResult}>
+                      <Text style={styles.index}>#{index + 1}:</Text>
+                      <Text style={styles.data}>{item.data}</Text>
+                      {item.format && <Text style={styles.detail}>({item.format})</Text>}
+                    </View>
+                  )}
+                  style={styles.multipleList}
+                />
+              </View>
+            )}
+
+            {result.method === 'generateQRCode' && result.base64 && (
+              <View style={styles.dataContainer}>
+                <Text style={styles.label}>QR Code Generated Successfully!</Text>
+                <Text style={styles.detail}>Size: {testData.size}px</Text>
+                <Text style={styles.detail}>Data: {testData.qrData}</Text>
+              </View>
+            )}
+
+            {result.message && (
+              <View style={styles.detailRow}>
+                <Text style={styles.label}>Message:</Text>
+                <Text style={styles.detail}>{result.message}</Text>
+              </View>
+            )}
+          </View>
+        ) : (
+          <View style={styles.errorContainer}>
+            <Text style={styles.errorText}>❌ Failed</Text>
+            <Text style={styles.errorMessage}>{result.message || 'Unknown error'}</Text>
+            {result.errorType && (
+              <Text style={styles.errorType}>Error Type: {result.errorType}</Text>
+            )}
+            {result.details && (
+              <Text style={styles.errorDetail}>Details: {result.details}</Text>
+            )}
+          </View>
+        )}
+      </View>
+    );
+  };
+
+  const renderImage = () => {
+    if (!imageUri) return null;
+
+    return (
+      <View style={styles.imageContainer}>
+        <Text style={styles.sectionTitle}>Selected/Generated Image:</Text>
+        {currentImagePath && (
+          <Text style={styles.imageInfo}>Path: {currentImagePath.substring(0, 50)}...</Text>
+        )}
+        {currentBase64 && (
+          <Text style={styles.imageInfo}>Base64: {(currentBase64.length / 1024).toFixed(1)} KB</Text>
+        )}
+        <Image source={{ uri: imageUri }} style={styles.previewImage} />
+      </View>
+    );
+  };
+
+  const clearResult = () => {
+    setResult(null);
+    // Keep the image for continued testing
+  };
+
+  const clearImage = () => {
+    setImageUri(null);
+    setCurrentImagePath(null);
+    setCurrentBase64(null);
+    testData.base64 = null;
+    clearResult();
   };
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.contentContainer}>
-      <View style={styles.header}>
-        <Text style={styles.title}>QR Code Scanner</Text>
-        <Text style={styles.subtitle}>Select an image containing a QR code</Text>
-      </View>
-
-      {/* Loading indicator */}
-      {isLoading && (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color="#00ff99" />
-          <Text style={styles.loadingText}>Decoding QR code...</Text>
-        </View>
-      )}
-
-      {/* Action buttons */}
-      <View style={styles.buttonContainer}>
-        <TouchableOpacity 
-          style={[styles.button, styles.galleryButton]} 
-          onPress={selectImageFromGallery}
-          disabled={isLoading}
-        >
-          <Text style={styles.buttonText}>📷 Select from Gallery</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity 
-          style={[styles.button, styles.cameraButton]} 
-          onPress={captureImageFromCamera}
-          disabled={isLoading}
-        >
-          <Text style={styles.buttonText}>📸 Capture Photo</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity 
-          style={[styles.button, styles.infoButton]} 
-          onPress={getSupportedFormats}
-          disabled={isLoading}
-        >
-          <Text style={styles.buttonText}>ℹ️ Supported Formats</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity 
-          style={[styles.button, styles.comprehensiveButton]} 
-          onPress={testComprehensiveMethod}
-          disabled={isLoading}
-        >
-          <Text style={styles.buttonText}>🔍 Comprehensive Scan</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* Result display */}
-      {qrResult && (
-        <View style={styles.resultContainer}>
-          <Text style={styles.resultTitle}>
-            {qrResult.success ? '✅ QR Code Result' : '❌ No QR Code Found'}
+    <SafeAreaView style={styles.container}>
+      <StatusBar barStyle="dark-content" />
+      <ScrollView contentInsetAdjustmentBehavior="automatic">
+        <View style={styles.header}>
+          <Text style={styles.title}>QRKit Native Module Test</Text>
+          <Text style={styles.subtitle}>
+            Platform: {Platform.OS} | Module: QRKitModule
           </Text>
-          
-          {qrResult.success ? (
-            <View style={styles.successResult}>
-              <Text style={styles.resultLabel}>Content:</Text>
-              <Text style={styles.resultData}>
-                {typeof qrResult.data === 'string' 
-                  ? qrResult.data 
-                  : JSON.stringify(qrResult.data, null, 2)}
-              </Text>
-              
-              {qrResult.count > 1 && (
-                <>
-                  <Text style={styles.resultLabel}>Total QR codes found: {qrResult.count}</Text>
-                  <Text style={styles.resultLabel}>All Results:</Text>
-                  <Text style={styles.resultData}>
-                    {JSON.stringify(qrResult.allResults, null, 2)}
-                  </Text>
-                </>
-              )}
-            </View>
-          ) : (
-            <View style={styles.errorResult}>
-              <Text style={styles.errorText}>
-                {qrResult.message || qrResult.error || 'Unknown error'}
-              </Text>
-            </View>
+          {currentImagePath && (
+            <Text style={styles.subtitle}>Image loaded: {currentImagePath ? 'Yes' : 'No'}</Text>
           )}
         </View>
-      )}
 
-      {/* Original auth module buttons */}
-      <View style={styles.authButtonContainer}>
-        <Text style={styles.authTitle}>Auth Module Demo</Text>
-        <View style={styles.authButtons}>
-          <TouchableOpacity 
-            style={[styles.button, styles.authButton]} 
-            onPress={() => NativeModules.AuthModule.openLoginScreen()}
+        {renderImage()}
+
+        <View style={styles.buttonContainer}>
+          <TouchableOpacity
+            style={[styles.button, styles.primaryButton]}
+            onPress={() => handleImagePicker(testDecodeQRFromImage)}
+            disabled={loading}
           >
-            <Text style={styles.buttonText}>Show SignIn Screen</Text>
+            <Text style={styles.buttonText}>📷 Pick Image from Gallery</Text>
           </TouchableOpacity>
-          
-          <TouchableOpacity 
-            style={[styles.button, styles.authButton, {backgroundColor:'rgba(49, 71, 230, 1)'}]} 
-            onPress={() => NativeModules.AuthModule.openSignUpScreen()}
+
+          <TouchableOpacity
+            style={[styles.button, styles.primaryButton]}
+            onPress={() => handleCameraLaunch(testDecodeQRFromImage)}
+            disabled={loading}
           >
-            <Text style={styles.buttonText}>Show SignUp Screen</Text>
+            <Text style={styles.buttonText}>📸 Take Photo with Camera</Text>
           </TouchableOpacity>
+
+          {currentImagePath && (
+            <>
+              <TouchableOpacity
+                style={[styles.button, styles.secondaryButton]}
+                onPress={testDecodeBase64}
+                disabled={loading}
+              >
+                <Text style={styles.buttonText}>🔍 Test Base64 Decode (Current Image)</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.button, styles.secondaryButton]}
+                onPress={testDecodeMultiple}
+                disabled={loading}
+              >
+                <Text style={styles.buttonText}>🔍 Decode Multiple Codes (Current Image)</Text>
+              </TouchableOpacity>
+            </>
+          )}
+
+          <TouchableOpacity
+            style={[styles.button, styles.successButton]}
+            onPress={testGenerateQRCode}
+            disabled={loading}
+          >
+            <Text style={styles.buttonText}>🎨 Generate QR Code</Text>
+          </TouchableOpacity>
+
+          {imageUri && (
+            <TouchableOpacity style={styles.clearButton} onPress={clearImage}>
+              <Text style={styles.clearButtonText}>🗑️ Clear Image</Text>
+            </TouchableOpacity>
+          )}
         </View>
-      </View>
-    </ScrollView>
+
+        <View style={styles.testDataContainer}>
+          <Text style={styles.sectionTitle}>Test Data Configuration:</Text>
+          <View style={styles.inputRow}>
+            <Text style={styles.label}>QR Data:</Text>
+            <Text style={styles.inputValue}>"{testData.qrData}"</Text>
+          </View>
+          <View style={styles.inputRow}>
+            <Text style={styles.label}>Size:</Text>
+            <Text style={styles.inputValue}>{testData.size}px</Text>
+          </View>
+          <View style={styles.inputRow}>
+            <Text style={styles.label}>Current Image:</Text>
+            <Text style={styles.inputValue}>
+              {currentImagePath ? 'Loaded' : 'None'}
+            </Text>
+          </View>
+        </View>
+
+        {loading && (
+          <View style={styles.loadingContainer}>
+            <ActivityIndicator size="large" color="#0000ff" />
+            <Text style={styles.loadingText}>Processing...</Text>
+          </View>
+        )}
+
+        {renderResult()}
+
+        {result && (
+          <TouchableOpacity style={styles.clearButton} onPress={clearResult}>
+            <Text style={styles.clearButtonText}>🔄 Clear Result</Text>
+          </TouchableOpacity>
+        )}
+      </ScrollView>
+    </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#1a1d1f',
-  },
-  contentContainer: {
-    padding: 20,
+    backgroundColor: '#f5f5f5',
   },
   header: {
+    backgroundColor: '#fff',
+    padding: 20,
     alignItems: 'center',
-    marginBottom: 30,
+    borderBottomWidth: 1,
+    borderBottomColor: '#ddd',
   },
   title: {
-    fontSize: 28,
+    fontSize: 24,
     fontWeight: 'bold',
-    color: '#fff',
-    marginBottom: 8,
+    color: '#333',
+    marginBottom: 5,
   },
   subtitle: {
-    fontSize: 16,
-    color: '#ccc',
-    textAlign: 'center',
-  },
-  loadingContainer: {
-    alignItems: 'center',
-    padding: 20,
-  },
-  loadingText: {
-    color: '#00ff99',
-    marginTop: 10,
-    fontSize: 16,
+    fontSize: 14,
+    color: '#666',
   },
   buttonContainer: {
-    marginBottom: 20,
+    padding: 20,
+    backgroundColor: '#fff',
+    marginBottom: 10,
   },
   button: {
-    height: 50,
-    justifyContent: 'center',
+    paddingVertical: 15,
+    paddingHorizontal: 20,
+    borderRadius: 8,
+    marginBottom: 10,
     alignItems: 'center',
-    borderRadius: 10,
-    marginBottom: 12,
+    justifyContent: 'center',
   },
-  galleryButton: {
-    backgroundColor: 'rgba(0, 255, 166, 1)',
+  primaryButton: {
+    backgroundColor: '#007AFF',
   },
-  cameraButton: {
-    backgroundColor: 'rgba(255, 165, 0, 1)',
+  secondaryButton: {
+    backgroundColor: '#34C759',
   },
-  infoButton: {
-    backgroundColor: 'rgba(100, 149, 237, 1)',
-  },
-  comprehensiveButton: {
-    backgroundColor: 'rgba(255, 20, 147, 1)',
-  },
-  authButton: {
-    backgroundColor: 'rgba(0, 255, 166, 1)',
-    flex: 1,
-    marginHorizontal: 5,
+  successButton: {
+    backgroundColor: '#FF9500',
   },
   buttonText: {
+    color: '#fff',
     fontSize: 16,
     fontWeight: '600',
-    color: '#000',
+  },
+  imageContainer: {
+    padding: 20,
+    backgroundColor: '#fff',
+    marginBottom: 10,
+  },
+  imageInfo: {
+    fontSize: 12,
+    color: '#666',
+    marginBottom: 5,
+    fontStyle: 'italic',
+  },
+  previewImage: {
+    width: 250,
+    height: 250,
+    borderRadius: 8,
+    alignSelf: 'center',
+    marginTop: 10,
   },
   resultContainer: {
-    backgroundColor: '#2a2d2f',
-    borderRadius: 10,
-    padding: 15,
-    marginBottom: 20,
+    backgroundColor: '#fff',
+    margin: 20,
+    padding: 20,
+    borderRadius: 8,
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
   },
   resultTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#fff',
-    marginBottom: 10,
+    color: '#333',
+    marginBottom: 15,
     textAlign: 'center',
   },
-  successResult: {
-    backgroundColor: 'rgba(0, 255, 166, 0.1)',
-    padding: 10,
+  successContainer: {
+    backgroundColor: '#d4edda',
+    padding: 15,
     borderRadius: 8,
+    borderLeftWidth: 4,
+    borderLeftColor: '#28a745',
   },
-  errorResult: {
-    backgroundColor: 'rgba(255, 0, 0, 0.1)',
-    padding: 10,
-    borderRadius: 8,
-  },
-  resultLabel: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#00ff99',
-    marginBottom: 5,
-  },
-  resultData: {
-    fontSize: 14,
-    color: '#fff',
-    backgroundColor: '#333',
-    padding: 8,
-    borderRadius: 4,
-    fontFamily: 'monospace',
+  successText: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#155724',
     marginBottom: 10,
+  },
+  errorContainer: {
+    backgroundColor: '#f8d7da',
+    padding: 15,
+    borderRadius: 8,
+    borderLeftWidth: 4,
+    borderLeftColor: '#dc3545',
   },
   errorText: {
-    fontSize: 14,
-    color: '#ff6b6b',
-    textAlign: 'center',
-  },
-  authButtonContainer: {
-    marginTop: 30,
-    paddingTop: 20,
-    borderTopWidth: 1,
-    borderTopColor: '#333',
-  },
-  authTitle: {
-    fontSize: 20,
+    fontSize: 16,
     fontWeight: 'bold',
-    color: '#fff',
-    textAlign: 'center',
+    color: '#721c24',
+    marginBottom: 10,
+  },
+  errorMessage: {
+    color: '#721c24',
+    fontSize: 14,
+    marginBottom: 5,
+  },
+  errorType: {
+    color: '#856404',
+    fontSize: 12,
+    fontStyle: 'italic',
+  },
+  errorDetail: {
+    color: '#856404',
+    fontSize: 12,
+    marginTop: 5,
+  },
+  dataContainer: {
     marginBottom: 15,
   },
-  authButtons: {
+  label: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#333',
+    marginBottom: 5,
+  },
+  data: {
+    fontSize: 16,
+    color: '#007AFF',
+    fontFamily: 'monospaced',
+    padding: 10,
+    backgroundColor: '#f8f9fa',
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: '#dee2e6',
+  },
+  detailRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    marginBottom: 5,
+  },
+  detail: {
+    fontSize: 14,
+    color: '#666',
+    flex: 1,
+    textAlign: 'right',
+  },
+  multipleResult: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+    padding: 8,
+    backgroundColor: '#f8f9fa',
+    borderRadius: 4,
+  },
+  index: {
+    fontWeight: 'bold',
+    color: '#007AFF',
+    marginRight: 10,
+    minWidth: 30,
+  },
+  multipleList: {
+    marginTop: 10,
+  },
+  testDataContainer: {
+    backgroundColor: '#fff',
+    padding: 20,
+    marginHorizontal: 20,
+    marginBottom: 10,
+    borderRadius: 8,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#333',
+    marginBottom: 10,
+  },
+  inputRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  inputValue: {
+    fontSize: 14,
+    color: '#007AFF',
+    fontStyle: 'italic',
+  },
+  loadingContainer: {
+    padding: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loadingText: {
+    marginTop: 10,
+    fontSize: 16,
+    color: '#666',
+  },
+  clearButton: {
+    backgroundColor: '#6c757d',
+    padding: 15,
+    margin: 20,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  clearButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
   },
 });
 
