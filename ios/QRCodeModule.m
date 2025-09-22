@@ -2,9 +2,6 @@
 //  QRKitModule.m
 //  AweREACT
 //
-//  Created by Rajesh Kumar on 22/09/25.
-//  Modified to match Android method names.
-//
 
 #import <React/RCTBridgeModule.h>
 
@@ -26,5 +23,6 @@ RCT_EXTERN_METHOD(generateQRCode:(NSString *)data
                   size:(NSInteger)size
                   resolver:(RCTPromiseResolveBlock)resolver
                   rejecter:(RCTPromiseRejectBlock)rejecter)
+
 
 @end

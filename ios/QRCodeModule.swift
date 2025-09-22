@@ -2,8 +2,7 @@
 //  QRKitModule.swift
 //  AweREACT
 //
-//  Created by Rajesh Kumar on 22/09/25.
-//  Modified to match Android QRKitModule method names and JSON responses.
+//  Fixed to properly return points in all detection methods
 //
 
 import Foundation
@@ -44,7 +43,9 @@ class QRKitModule: NSObject {
             if let firstResult = detectionResult.first {
                 let successMap: [String: Any] = [
                     "success": true,
-                    "data": firstResult["data"] ?? NSNull()
+                    "data": firstResult["data"] ?? NSNull(),
+                    "format": firstResult["format"] ?? "QR_CODE",
+                    "points": firstResult["points"] ?? [] // Include points even for base64
                 ]
                 resolver(successMap)
             } else {
@@ -98,24 +99,26 @@ class QRKitModule: NSObject {
                 return
             }
             
-            print("QRKit: Bitmap loaded with size: \(image.size)")
+            print("QRKit: Image loaded with size: \(image.size)")
             
             // Perform detection
             let detectionResult = detectBarcodes(in: ciImage)
             if let firstResult = detectionResult.first,
                let data = firstResult["data"] as? String,
-               let format = firstResult["format"] as? String,
-               let pointsArray = firstResult["points"] as? [String] {
+               let format = firstResult["format"] as? String {
                 
-                let points = RCTConvert.nsArray(pointsArray)
+                // Always include points (even if empty)
+                let pointsArray = firstResult["points"] as? [String] ?? []
                 
                 let successMap: [String: Any] = [
                     "success": true,
                     "data": data,
                     "error": NSNull(),
                     "format": format,
-                    "points": points
+                    "points": pointsArray // Fixed: Always return points array
                 ]
+                
+                print("QRKit: SUCCESS - Data: \(data.prefix(50))..., Format: \(format), Points: \(pointsArray.count)")
                 resolver(successMap)
             } else {
                 let errorMap: [String: Any] = [
@@ -169,13 +172,14 @@ class QRKitModule: NSObject {
             let resultsArray = detectionResult.map { result -> [String: Any] in
                 [
                     "data": result["data"] ?? NSNull(),
-                    "format": result["format"] ?? NSNull()
+                    "format": result["format"] ?? NSNull(),
+                    "points": result["points"] ?? [] // Include points for multiple too
                 ]
             }
             
             let successMap: [String: Any] = [
                 "success": true,
-                "results": RCTConvert.nsArray(resultsArray)
+                "results": resultsArray
             ]
             resolver(successMap)
         } catch let error {
@@ -199,7 +203,7 @@ class QRKitModule: NSObject {
         }
         
         filter.setValue(data.data(using: .utf8), forKey: "inputMessage")
-        filter.setValue("H", forKey: "inputCorrectionLevel") // High error correction like default in ZXing
+        filter.setValue("H", forKey: "inputCorrectionLevel")
         
         guard let ciImage = filter.outputImage else {
             let errorMap: [String: Any] = [
@@ -210,7 +214,6 @@ class QRKitModule: NSObject {
             return
         }
         
-        // Scale to requested size
         let transform = CGAffineTransform(scaleX: CGFloat(size) / ciImage.extent.width, y: CGFloat(size) / ciImage.extent.height)
         let scaledImage = ciImage.transformed(by: transform)
         
@@ -238,12 +241,13 @@ class QRKitModule: NSObject {
         
         let successMap: [String: Any] = [
             "success": true,
-            "base64": base64Str
+            "base64": base64Str,
+            "format": "QR_CODE" // Added format for consistency
         ]
         resolver(successMap)
     }
     
-    // MARK: - Core Detection Logic (Simplified with Fallbacks)
+    // MARK: - Core Detection Logic (Fixed Points)
     private func detectBarcodes(in ciImage: CIImage) -> [[String: Any]] {
         var results: [[String: Any]] = []
         
@@ -262,78 +266,160 @@ class QRKitModule: NSObject {
         
         // Legacy on enhanced
         results = detectWithCIDetector(in: enhancedImage)
-        if !results.isEmpty { return results }
-        
-        return []
+        return results
     }
     
-    // MARK: - Vision Detection
+    // MARK: - Vision Detection (Fixed Points)
     private func detectWithVision(in ciImage: CIImage) -> [[String: Any]] {
-        let requestHandler = VNImageRequestHandler(ciImage: ciImage)
+        let requestHandler = VNImageRequestHandler(ciImage: ciImage, options: [:])
         let barcodeRequest = VNDetectBarcodesRequest()
         barcodeRequest.symbologies = [.qr] // Focus on QR like Android
         
         do {
             try requestHandler.perform([barcodeRequest])
-            guard let observations = barcodeRequest.results else { return [] }
+            guard let observations = barcodeRequest.results as? [VNBarcodeObservation] else {
+                print("QRKit: No Vision observations found")
+                return []
+            }
             
-            return observations.compactMap { observation in
-                guard let payload = observation.payloadStringValue else { return nil }
+            print("QRKit: Vision found \(observations.count) observations")
+            
+            return observations.compactMap { observation -> [String: Any]? in
+                guard let payload = observation.payloadStringValue else {
+                    print("QRKit: Observation has no payload")
+                    return nil
+                }
+                
                 let format = mapSymbologyToAndroidFormat(observation.symbology.rawValue)
                 
+                // FIXED: Always calculate points using boundingBox
+                let boundingBox = observation.boundingBox
+                let imageSize = ciImage.extent.size
+                
+                // Convert normalized coordinates (0-1) to image coordinates
+                let topLeft = CGPoint(
+                    x: boundingBox.minX * imageSize.width,
+                    y: (1 - boundingBox.minY) * imageSize.height // Flip Y coordinate
+                )
+                let topRight = CGPoint(
+                    x: boundingBox.maxX * imageSize.width,
+                    y: (1 - boundingBox.minY) * imageSize.height
+                )
+                let bottomRight = CGPoint(
+                    x: boundingBox.maxX * imageSize.width,
+                    y: (1 - boundingBox.maxY) * imageSize.height
+                )
+                let bottomLeft = CGPoint(
+                    x: boundingBox.minX * imageSize.width,
+                    y: (1 - boundingBox.maxY) * imageSize.height
+                )
+                
                 let points = [
-                    "\(observation.topLeft.x),\(observation.topLeft.y)",
-                    "\(observation.topRight.x),\(observation.topRight.y)",
-                    "\(observation.bottomRight.x),\(observation.bottomRight.y)",
-                    "\(observation.bottomLeft.x),\(observation.bottomLeft.y)"
+                    "\(topLeft.x),\(topLeft.y)",      // Top Left
+                    "\(topRight.x),\(topRight.y)",    // Top Right
+                    "\(bottomRight.x),\(bottomRight.y)", // Bottom Right
+                    "\(bottomLeft.x),\(bottomLeft.y)"  // Bottom Left
                 ]
+                
+                print("QRKit: Vision points calculated: \(points)")
                 
                 return [
                     "data": payload,
                     "format": format,
-                    "points": points
+                    "points": points, // FIXED: Always include points
+                    "confidence": observation.confidence
                 ]
             }
         } catch {
-            print("Vision detection failed: \(error)")
+            print("QRKit: Vision detection failed: \(error)")
             return []
         }
     }
     
-    // MARK: - CIDetector Detection (Fallback)
+    // MARK: - FIXED: CIDetector Detection with Proper Points
     private func detectWithCIDetector(in ciImage: CIImage) -> [[String: Any]] {
-        guard let detector = CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]) else {
+        print("QRKit: Trying CIDetector fallback...")
+        
+        guard let detector = CIDetector(
+            ofType: CIDetectorTypeQRCode,
+            context: nil,
+            options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]
+        ) else {
+            print("QRKit: Failed to create CIDetector")
             return []
         }
         
         let features = detector.features(in: ciImage)
-        return features.compactMap { feature in
-            guard let qrFeature = feature as? CIQRCodeFeature, let payload = qrFeature.messageString else { return nil }
-            // CIDetector doesn't provide corner points easily, approximate with bounds or omit/skip points for legacy
-            let points: [String] = [] // Or use bounds to estimate, but to match, perhaps empty
+        print("QRKit: CIDetector found \(features.count) features")
+        
+        return features.compactMap { feature -> [String: Any]? in
+            guard let qrFeature = feature as? CIQRCodeFeature,
+                  let payload = qrFeature.messageString else {
+                print("QRKit: Feature is not QR or has no payload")
+                return nil
+            }
+            
+            print("QRKit: CIDetector found QR: \(payload.prefix(30))...")
+            
+            // FIXED: Calculate corner points from bounds to match Android
+            let bounds = qrFeature.bounds
+            let imageSize = ciImage.extent.size
+            
+            // Convert CGRect bounds to 4 corner points (normalized to image coordinates)
+            let topLeft = CGPoint(
+                x: bounds.origin.x * imageSize.width,
+                y: (1 - bounds.origin.y) * imageSize.height // Flip Y coordinate
+            )
+            let topRight = CGPoint(
+                x: (bounds.origin.x + bounds.size.width) * imageSize.width,
+                y: (1 - bounds.origin.y) * imageSize.height
+            )
+            let bottomRight = CGPoint(
+                x: (bounds.origin.x + bounds.size.width) * imageSize.width,
+                y: (1 - (bounds.origin.y + bounds.size.height)) * imageSize.height
+            )
+            let bottomLeft = CGPoint(
+                x: bounds.origin.x * imageSize.width,
+                y: (1 - (bounds.origin.y + bounds.size.height)) * imageSize.height
+            )
+            
+            let points = [
+                "\(topLeft.x),\(topLeft.y)",      // Top Left
+                "\(topRight.x),\(topRight.y)",    // Top Right
+                "\(bottomRight.x),\(bottomRight.y)", // Bottom Right
+                "\(bottomLeft.x),\(bottomLeft.y)"  // Bottom Left
+            ]
+            
+            print("QRKit: CIDetector points calculated: \(points)")
             
             return [
                 "data": payload,
                 "format": "QR_CODE",
-                "points": points
+                "points": points, // FIXED: Now properly returns points
+                "confidence": 1.0 // CIDetector doesn't provide confidence
             ]
         }
     }
     
     // MARK: - Image Enhancement
     private func enhanceImageForDetection(_ ciImage: CIImage) -> CIImage {
-        // Same as your original enhancement logic
         var processedImage = ciImage
         
         if let grayscaleFilter = CIFilter(name: "CIPhotoEffectMono") {
             grayscaleFilter.setValue(processedImage, forKey: kCIInputImageKey)
-            if let output = grayscaleFilter.outputImage { processedImage = output }
+            if let output = grayscaleFilter.outputImage {
+                processedImage = output
+                print("QRKit: Applied grayscale enhancement")
+            }
         }
         
         if let contrastFilter = CIFilter(name: "CIColorControls") {
             contrastFilter.setValue(processedImage, forKey: kCIInputImageKey)
             contrastFilter.setValue(2.0, forKey: kCIInputContrastKey)
-            if let output = contrastFilter.outputImage { processedImage = output }
+            if let output = contrastFilter.outputImage {
+                processedImage = output
+                print("QRKit: Applied contrast enhancement")
+            }
         }
         
         return processedImage
